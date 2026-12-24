@@ -71,6 +71,9 @@ footer{inset:auto 8px 8px;height:88px;border-radius:18px;background:#15151bee;bo
 #yt{border-radius:16px;overflow:hidden;border:1px solid #e8c78a55}
 @media(max-width:720px){footer{height:auto}.hero{padding:22px}#grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 @media(prefers-reduced-motion:reduce){.card,.card .play::after{transition:none}}
+.add{position:absolute;top:18px;left:18px;padding:4px 12px;background:#000c}
+#qp{position:fixed;right:16px;top:16px;bottom:108px;width:min(320px,calc(100vw - 32px));overflow:auto;background:#17171df8;border:1px solid #ffffff1c;border-radius:16px;padding:16px;z-index:8}
+#qp[hidden]{display:none}#qp li{display:flex;gap:8px;align-items:center;margin-top:10px}#qp ol{padding:0}#qp span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 </style></head><body>
 <header><div class="logo">Sargam</div><nav>
 <button data-v="yt" class="on">All songs</button><button data-v="songs">Indie songs</button><button data-v="radio">World radio</button><button data-v="favs">Favourites</button></nav></header>
@@ -80,9 +83,10 @@ footer{inset:auto 8px 8px;height:88px;border-radius:18px;background:#15151bee;bo
 <h1 id="title">Popular music</h1>
 <div id="dial"></div><p id="status" role="status"></p><main id="grid"></main></div>
 <div id="yt" hidden><div id="ytp"></div></div>
+<aside id="qp" hidden aria-label="Queue"><b>Up next</b><ol></ol></aside>
 <footer><div id="disc"></div><div id="now">Pick something to play</div>
 <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button><button id="pp" class="on" aria-label="Play or pause">▶</button><button id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg></button>
-<input id="seek" type="range" value="0" max="100" aria-label="Position"><input id="vol" type="range" max="1" step=".01" value=".8" aria-label="Volume"></footer>
+<button id="qb" aria-label="Show queue">Queue (0)</button><input id="seek" type="range" value="0" max="100" aria-label="Position"><input id="vol" type="range" max="1" step=".01" value=".8" aria-label="Volume"></footer>
 <script>
 const $=s=>document.querySelector(s),A='https://api.audius.co/v1',APP='app_name=Sargam';
 const R=['de1','de2','fi1'].map(s=>`https://${s}.api.radio-browser.info/json`);
@@ -97,11 +101,12 @@ const station=s=>({id:'r'+s.stationuuid,name:s.name.trim(),sub:[s.country,s.lang
 function render(items){
  list=items;$('#grid').replaceChildren(...items.map((t,n)=>{
   const c=el('div','card'),b=el('button','play'),art=el('div','art',(t.name||'♪')[0]);
-  if(t.img&&t.img.startsWith('https')){const m=el('img');m.src=t.img;m.alt='';m.loading='lazy';m.onload=()=>art.replaceChildren(m)}
+  if(t.img&&t.img.startsWith('https')){const m=el('img');m.src=t.img;m.alt='';m.onload=()=>art.replaceChildren(m)}
   b.append(art,el('p','',t.name),el('small','',t.sub));b.onclick=()=>{queue=list;play(n)};
   const has=()=>favs.some(f=>f.id===t.id),h=el('button',has()?'fav on':'fav','♥');h.setAttribute('aria-label','Favourite');
   h.onclick=()=>{favs=has()?favs.filter(f=>f.id!==t.id):[...favs,t];try{localStorage.favs=JSON.stringify(favs)}catch(e){}h.classList.toggle('on');if(view==='favs')render(favs)};
-  c.append(b,h);return c}));
+  const add=el('button','add','+ Queue');add.setAttribute('aria-label','Add to queue');add.onclick=()=>{upnext.push(t);drawQueue()};
+  c.append(b,h,add);return c}));
  $('#status').textContent=items.length?'':view==='favs'?'No favourites yet. Tap ♥ on anything you like.':'Nothing found. Try another search.';
 }
 async function load(fn){const my=++token;$('#grid').replaceChildren();$('#status').textContent='Loading…';
@@ -118,7 +123,7 @@ async function show(v){view=v;token++;
  $('#search').hidden=v==='favs';$('#q').value='';$('#q').placeholder=v==='radio'?'Search radio stations':'Search songs or artists';chips([]);
  $('#title').textContent={yt:'Popular music',songs:'Trending indie songs',radio:'World radio',favs:'Your favourites'}[v];
  if(v==='favs')return render(favs);
- if(v==='yt'){chips([['Popular',()=>youtube('')],...['Bollywood songs','Bengali songs','Punjabi songs','Tamil songs','English pop hits','K-pop','Arabic songs','Latin hits'].map(g=>[g,()=>youtube(g)])]);return youtube('')}
+ if(v==='yt'){const mine=favArtists().length;chips([...(mine?[['For you',forYou]]:[]),['Popular',()=>youtube('')],...['Bollywood songs','Bengali songs','Punjabi songs','Tamil songs','English pop hits','K-pop','Arabic songs','Latin hits'].map(g=>[g,()=>youtube(g)])]);return mine?forYou():youtube('')}
  if(v==='songs'){chips([['Trending',()=>songs()],...['Pop','Hip-Hop/Rap','Electronic','Rock','Lo-Fi','R&B/Soul','Latin','World','Classical','Jazz','Devotional'].map(g=>[g,()=>songs('',g)])]);return songs()}
  stations('countrycode=IN');
  try{countries=countries||await radio('/countries?hidebroken=true&order=stationcount&reverse=true')}catch(e){return}
@@ -139,21 +144,37 @@ function keyBox(q,msg){
  const f=el('form'),n=el('input'),b=el('button','on','Save');n.placeholder='YouTube API key';n.setAttribute('aria-label','YouTube API key');n.autocomplete='off';
  f.append(n,b);f.onsubmit=e=>{e.preventDefault();const k=n.value.trim();if(!k)return;memKey=k;try{localStorage.ytKey=k}catch(x){}youtube(q)};
  $('#status').replaceChildren(msg,f)}
-function youtube(q){
+function youtube(q,done){
  if(!key()){token++;$('#grid').replaceChildren();return keyBox(q,'Paste your YouTube API key, then press Save.')}
  load(async()=>{if(cache[q])return cache[q];const B='https://www.googleapis.com/youtube/v3/';
   const u=q?`${B}search?part=snippet&type=video&videoCategoryId=10&videoEmbeddable=true&maxResults=50&q=${encodeURIComponent(q)}`:`${B}videos?part=snippet&chart=mostPopular&videoCategoryId=10&regionCode=IN&maxResults=50`;
   const r=await fetch(u+'&key='+encodeURIComponent(key())),d=await r.json();
   if(!r.ok)throw Error(d.error&&d.error.message||r.status);
-  return cache[q]=d.items.map(v=>ytSong(q?v.id.videoId:v.id,v.snippet))});
+  const out=cache[q]=d.items.map(v=>ytSong(q?v.id.videoId:v.id,v.snippet));if(done)done(out);return out});
 }
 window.onYouTubeIframeAPIReady=()=>{ytp=new YT.Player('ytp',{playerVars:{playsinline:1},events:{
  onReady:()=>{ytReady=true;ytp.setVolume($('#vol').value*100);if(pending)ytp.loadVideoById(pending)},
- onStateChange:e=>{if(!usingYT)return;if(e.data===1)ui(true);if(e.data===2)ui(false);if(e.data===0)play(i+1)},
+ onStateChange:e=>{if(!usingYT)return;if(e.data===1)ui(true);if(e.data===2)ui(false);if(e.data===0)next()},
  onError:()=>{$('#now').textContent='This video cannot play here. Press next.'}}})};
 const ui=on=>{$('#pp').textContent=on?'⏸':'▶';document.body.classList.toggle('playing',on)};
 setInterval(()=>{if(usingYT&&ytReady&&ytp.getDuration())$('#seek').value=ytp.getCurrentTime()/ytp.getDuration()*100},500);
-function play(n){if(!queue.length)return;i=(n+queue.length)%queue.length;const t=queue[i];
+const load_=(k,d)=>{try{return JSON.parse(localStorage[k])||d}catch(e){return d}};
+let taste=load_('taste',{});
+const favArtists=()=>Object.keys(taste).sort((a,b)=>taste[b]-taste[a]).slice(0,2);
+function learn(t){if(t.live)return;const a=t.sub.replace(/ - Topic$|VEVO$/,'').trim();taste[a]=(taste[a]||0)+1;try{localStorage.taste=JSON.stringify(taste)}catch(e){}}
+function forYou(){const q=favArtists().join('|'),day=new Date().toDateString(),c=load_('mix',{});
+ if(c.q===q&&c.day===day){token++;return render(c.items)}
+ if(!key())return youtube(q);
+ youtube(q,items=>{try{localStorage.mix=JSON.stringify({q,day,items})}catch(e){}})}
+let upnext=[],cur=null;
+function drawQueue(){$('#qb').textContent=`Queue (${upnext.length})`;
+ const rows=upnext.map((t,n)=>{const li=el('li'),go=el('button','','▶'),del=el('button','','✕');go.setAttribute('aria-label','Play now');del.setAttribute('aria-label','Remove');
+  go.onclick=()=>{upnext.splice(n,1);drawQueue();start(t)};del.onclick=()=>{upnext.splice(n,1);drawQueue()};li.append(el('span','',t.name),go,del);return li});
+ $('#qp ol').replaceChildren(...(rows.length?rows:[el('li','','Tap + Queue on any song.')]))}
+const next=()=>{if(upnext.length){const t=upnext.shift();drawQueue();start(t)}else play(i+1)};
+$('#qb').onclick=()=>$('#qp').hidden=!$('#qp').hidden;drawQueue();
+function play(n){if(!queue.length)return;i=(n+queue.length)%queue.length;start(queue[i])}
+function start(t){cur=t;learn(t);
  if(hls){hls.destroy();hls=null}
  usingYT=!!t.yt;$('#yt').hidden=!usingYT;ui(false);
  if(usingYT){audio.pause();audio.removeAttribute('src');$('#now').textContent=`${t.name} — ${t.sub}`;$('#seek').disabled=false;$('#seek').value=0;
@@ -163,12 +184,12 @@ function play(n){if(!queue.length)return;i=(n+queue.length)%queue.length;const t
  $('#now').textContent=`${t.name} — ${t.sub}`;$('#seek').disabled=!!t.live;$('#seek').value=0;
  audio.play().catch(()=>{});
  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.sub})}
-$('#pp').onclick=()=>{if(i<0){queue=list;play(0)}else usingYT?(ytReady&&(ytp.getPlayerState()===1?ytp.pauseVideo():ytp.playVideo())):audio.paused?audio.play():audio.pause()};
-$('#prev').onclick=()=>play(i-1);$('#next').onclick=()=>play(i+1);
+$('#pp').onclick=()=>{if(!cur){if(upnext.length)next();else{queue=list;play(0)}}else usingYT?(ytReady&&(ytp.getPlayerState()===1?ytp.pauseVideo():ytp.playVideo())):audio.paused?audio.play():audio.pause()};
+$('#prev').onclick=()=>play(i-1);$('#next').onclick=next;
 audio.onplaying=()=>{$('#pp').textContent='⏸';document.body.classList.add('playing')};
 audio.onpause=()=>{$('#pp').textContent='▶';document.body.classList.remove('playing')};
-audio.onended=()=>play(i+1);
-audio.onerror=()=>{if(i>=0&&!usingYT)$('#now').textContent='This one is unavailable. Press next.'};
+audio.onended=next;
+audio.onerror=()=>{if(cur&&!usingYT)$('#now').textContent='This one is unavailable. Press next.'};
 audio.ontimeupdate=()=>{if(isFinite(audio.duration))$('#seek').value=audio.currentTime/audio.duration*100};
 $('#seek').oninput=e=>{if(usingYT){if(ytReady)ytp.seekTo(e.target.value/100*ytp.getDuration(),true);return}if(isFinite(audio.duration))audio.currentTime=e.target.value/100*audio.duration};
 $('#vol').oninput=e=>{audio.volume=e.target.value;if(ytReady)ytp.setVolume(e.target.value*100)};
